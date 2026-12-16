@@ -1,0 +1,14 @@
+{
+  "name": "socoachrates-bot",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Socoachrates 口袋哲学家：纯前端 AI 论证陪练（Vite + React，浏览器直连用户的 OpenAI 兼容 API）",
+  "scripts": {
+    "setup": "npm install && npm --prefix client install",
+    "dev": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "preview": "npm --prefix client run preview",
+    "sync-skill": "node scripts/sync-skill.mjs",
+    "build-preview": "node scripts/build-preview.mjs"
+  }
+}
