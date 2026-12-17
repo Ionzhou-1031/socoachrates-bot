@@ -63,6 +63,15 @@ export default function ChatView({ messages, streaming, hasSession, apiConfigure
       )}
 
       <div className="composer">
+        {streaming ? (
+          <button className="btn-send stop" onClick={onStop}>
+            停止
+          </button>
+        ) : (
+          <button className="btn-send" onClick={submit} disabled={!input.trim()}>
+            发送
+          </button>
+        )}
         <textarea
           ref={taRef}
           value={input}
@@ -79,15 +88,6 @@ export default function ChatView({ messages, streaming, hasSession, apiConfigure
             }
           }}
         />
-        {streaming ? (
-          <button className="btn-send stop" onClick={onStop}>
-            停止
-          </button>
-        ) : (
-          <button className="btn-send" onClick={submit} disabled={!input.trim()}>
-            发送
-          </button>
-        )}
       </div>
     </main>
   );
