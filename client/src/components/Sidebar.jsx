@@ -10,7 +10,7 @@ function fmtTime(ts) {
   return d.toLocaleDateString('zh-CN', sameYear ? { month: 'numeric', day: 'numeric' } : { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
 
-export default function Sidebar({ sessions, currentId, apiConfigured, onSelect, onNew, onDelete, onOpenSettings }) {
+export default function Sidebar({ sessions, currentId, apiConfigured, onSelect, onNew, onDelete, onExport, onOpenSettings, onToggle }) {
   return (
     <aside className="sidebar">
       <div className="sidebar-brand">
@@ -21,6 +21,9 @@ export default function Sidebar({ sessions, currentId, apiConfigured, onSelect, 
           <div className="brand-name">Socoachrates</div>
           <div className="brand-tag">口袋哲学家</div>
         </div>
+        <button className="sidebar-collapse" title="收起侧边栏" onClick={onToggle}>
+          ✕
+        </button>
       </div>
 
       <button className="btn-new" onClick={onNew}>
@@ -42,16 +45,28 @@ export default function Sidebar({ sessions, currentId, apiConfigured, onSelect, 
             </div>
             <div className="session-meta">
               <span>{fmtTime(s.updatedAt)}</span>
-              <button
-                className="session-del"
-                title="删除会话"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDelete(s);
-                }}
-              >
-                ✕
-              </button>
+              <span className="session-actions">
+                <button
+                  className="session-export"
+                  title="导出对话为 Markdown"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onExport(s);
+                  }}
+                >
+                  ⤓
+                </button>
+                <button
+                  className="session-del"
+                  title="删除会话"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDelete(s);
+                  }}
+                >
+                  ✕
+                </button>
+              </span>
             </div>
           </div>
         ))}

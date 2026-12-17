@@ -13,9 +13,17 @@ export default function App() {
   const [streaming, setStreaming] = useState(false);
   const [settings, setSettings] = useState(loadSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 侧边栏：桌面默认展开，移动端（≤720px）默认收起
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    return !window.matchMedia('(max-width: 720px)').matches;
+  });
   const abortRef = useRef(null);
 
   const apiConfigured = isConfigured(settings);
+
+  const isMobile = () =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 720px)').matches;
 
   // 初始化：读取历史会话；未检测到 API 时自动打开设置，提示用户填写
   useEffect(() => {
@@ -61,12 +69,56 @@ export default function App() {
     if (streaming) abortRef.current?.abort();
     setCurrentId(null);
     setMessages([]);
+    if (isMobile()) setSidebarOpen(false);
   }, [streaming]);
 
   const handleSelect = useCallback((id) => {
     if (id === currentId) return;
     setCurrentId(id);
+    if (isMobile()) setSidebarOpen(false);
   }, [currentId]);
+
+  const openSettings = useCallback(() => {
+    setSettingsOpen(true);
+    if (isMobile()) setSidebarOpen(false);
+  }, []);
+
+  // 导出会话为 Markdown 文本，供用户收集成评测集
+  const handleExport = useCallback(async (s) => {
+    try {
+      const msgs = await db.getMessages(s.id);
+      if (!msgs.length) {
+        window.alert('这个会话还没有内容，聊几句再导出吧。');
+        return;
+      }
+      const lines = [
+        `# ${s.title}`,
+        '',
+        `> Socoachrates 对话导出 · ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
+        '',
+      ];
+      for (const m of msgs) {
+        const t = new Date(m.createdAt).toLocaleString('zh-CN', { hour12: false });
+        const who = m.role === 'user' ? '用户' : 'Socoachrates';
+        lines.push(`## ${who}（${t}）`, '', m.content || '（空消息）', '');
+      }
+      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const safe = (s.title || '对话').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
+      const d = new Date();
+      const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+      a.href = url;
+      a.download = `Socoachrates-${safe}-${stamp}.md`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      if (isMobile()) setSidebarOpen(false);
+    } catch (err) {
+      window.alert(`导出失败：${err?.message || '未知错误'}`);
+    }
+  }, []);
 
   const handleDelete = useCallback(
     async (s) => {
@@ -170,7 +222,7 @@ export default function App() {
   );
 
   return (
-    <div className="app">
+    <div className={`app ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
       <Sidebar
         sessions={sessions}
         currentId={currentId}
@@ -178,8 +230,21 @@ export default function App() {
         onSelect={handleSelect}
         onNew={handleNew}
         onDelete={handleDelete}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onExport={handleExport}
+        onOpenSettings={openSettings}
+        onToggle={() => setSidebarOpen((v) => !v)}
       />
+      {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
+      {!sidebarOpen && (
+        <button
+          className="floating-toggle"
+          title="展开侧边栏"
+          aria-label="展开侧边栏"
+          onClick={() => setSidebarOpen(true)}
+        >
+          ☰
+        </button>
+      )}
       <ChatView
         messages={messages}
         streaming={streaming}

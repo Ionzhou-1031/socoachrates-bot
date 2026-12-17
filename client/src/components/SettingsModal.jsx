@@ -65,6 +65,10 @@ export default function SettingsModal({ settings, onSave, onClose }) {
           注意：若该服务商不允许浏览器跨域直连（CORS），请求会失败——此时需要换用允许浏览器调用的接口。
         </div>
 
+        <div className="eval-note">
+          欢迎将对话导出后发送到 userzhou1031@gmail.com，您的评测是开发者改进网站的重要资源。
+        </div>
+
         <div className="modal-foot">
           <button className="btn-cancel" onClick={onClose}>
             取消
