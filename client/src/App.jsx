@@ -10,20 +10,14 @@ export default function App() {
   const [sessions, setSessions] = useState([]);
   const [currentId, setCurrentId] = useState(null);
   const [messages, setMessages] = useState([]);
-  const [streaming, setStreaming] = useState(false);
   const [settings, setSettings] = useState(loadSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // 侧边栏：桌面默认展开，移动端（≤720px）默认收起
-  const [sidebarOpen, setSidebarOpen] = useState(() => {
-    if (typeof window === 'undefined') return true;
-    return !window.matchMedia('(max-width: 720px)').matches;
-  });
-  const abortRef = useRef(null);
+  // 每个会话独立的活动流：sid -> true（仅用于界面状态）；控制器等放在 streamsRef
+  const [activeStreams, setActiveStreams] = useState({});
+  const streamsRef = useRef({}); // sid -> { controller, asstId, partial, deleted }
 
   const apiConfigured = isConfigured(settings);
-
-  const isMobile = () =>
-    typeof window !== 'undefined' && window.matchMedia('(max-width: 720px)').matches;
+  const isStreamingHere = Boolean(currentId && activeStreams[currentId]);
 
   // 初始化：读取历史会话；未检测到 API 时自动打开设置，提示用户填写
   useEffect(() => {
@@ -33,7 +27,7 @@ export default function App() {
     }
   }, []);
 
-  // 切换会话时加载其消息；合并而非覆盖，避免把刚发出、正在流式的消息冲掉
+  // 切换会话时加载其消息；若该会话有进行中的回复，把实时气泡合并回来，不丢内容
   useEffect(() => {
     if (!currentId) {
       setMessages([]);
@@ -43,11 +37,33 @@ export default function App() {
     db.getMessages(currentId)
       .then((msgs) => {
         if (!live) return;
+        const st = streamsRef.current[currentId];
+        let combined = msgs;
+        if (st) {
+          const inDb = msgs.some((m) => m.id === st.asstId);
+          if (!inDb) {
+            combined = [
+              ...msgs,
+              {
+                id: st.asstId,
+                sessionId: currentId,
+                role: 'assistant',
+                content: st.partial,
+                createdAt: Date.now(),
+                streaming: true,
+              },
+            ];
+          } else if (st.partial) {
+            combined = msgs.map((m) =>
+              m.id === st.asstId ? { ...m, content: st.partial, streaming: true } : m
+            );
+          }
+        }
         setMessages((prev) => {
           const prevBelongs = prev.every((m) => m.sessionId === currentId);
-          if (!prevBelongs) return msgs;
-          const extra = prev.filter((m) => !msgs.some((d) => d.id === m.id));
-          return extra.length > 0 ? [...msgs, ...extra] : msgs;
+          if (!prevBelongs) return combined;
+          const extra = prev.filter((m) => !combined.some((d) => d.id === m.id));
+          return extra.length > 0 ? [...combined, ...extra] : combined;
         });
       })
       .catch(console.error);
@@ -65,64 +81,26 @@ export default function App() {
     setSessions((prev) => prev.map((x) => (x.id === sid ? next : x)).sort((a, b) => b.updatedAt - a.updatedAt));
   }, []);
 
+  // 新建/切换会话都不打断其他会话正在进行的回复
   const handleNew = useCallback(() => {
-    if (streaming) abortRef.current?.abort();
     setCurrentId(null);
     setMessages([]);
-    if (isMobile()) setSidebarOpen(false);
-  }, [streaming]);
+  }, []);
 
   const handleSelect = useCallback((id) => {
     if (id === currentId) return;
     setCurrentId(id);
-    if (isMobile()) setSidebarOpen(false);
   }, [currentId]);
-
-  const openSettings = useCallback(() => {
-    setSettingsOpen(true);
-    if (isMobile()) setSidebarOpen(false);
-  }, []);
-
-  // 导出会话为 Markdown 文本，供用户收集成评测集
-  const handleExport = useCallback(async (s) => {
-    try {
-      const msgs = await db.getMessages(s.id);
-      if (!msgs.length) {
-        window.alert('这个会话还没有内容，聊几句再导出吧。');
-        return;
-      }
-      const lines = [
-        `# ${s.title}`,
-        '',
-        `> Socoachrates 对话导出 · ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
-        '',
-      ];
-      for (const m of msgs) {
-        const t = new Date(m.createdAt).toLocaleString('zh-CN', { hour12: false });
-        const who = m.role === 'user' ? '用户' : 'Socoachrates';
-        lines.push(`## ${who}（${t}）`, '', m.content || '（空消息）', '');
-      }
-      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const safe = (s.title || '对话').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
-      const d = new Date();
-      const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-      a.href = url;
-      a.download = `Socoachrates-${safe}-${stamp}.md`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      if (isMobile()) setSidebarOpen(false);
-    } catch (err) {
-      window.alert(`导出失败：${err?.message || '未知错误'}`);
-    }
-  }, []);
 
   const handleDelete = useCallback(
     async (s) => {
       if (!window.confirm(`删除会话「${s.title}」？聊天记录将被永久删除。`)) return;
+      // 该会话若有进行中的回复，先取消（并标记，避免其落库成孤儿消息）
+      const st = streamsRef.current[s.id];
+      if (st) {
+        st.deleted = true;
+        st.controller.abort();
+      }
       await db.deleteSession(s.id);
       if (currentId === s.id) {
         setCurrentId(null);
@@ -135,7 +113,6 @@ export default function App() {
 
   const handleSend = useCallback(
     async (text) => {
-      if (streaming) return;
       const content = text.trim();
       if (!content) return;
 
@@ -155,6 +132,9 @@ export default function App() {
         sid = s.id;
       }
 
+      // 只阻止"同一个会话"的并发发送；其他会话的流不受影响
+      if (streamsRef.current[sid]) return;
+
       const userMsg = { id: crypto.randomUUID(), sessionId: sid, role: 'user', content, createdAt: Date.now() };
       await db.putMessage(userMsg);
 
@@ -164,8 +144,9 @@ export default function App() {
 
       const asstId = crypto.randomUUID();
       const asstSeed = { id: asstId, sessionId: sid, role: 'assistant', content: '', createdAt: Date.now(), streaming: true };
-      // 去重：会话切换的加载 effect 可能已把 userMsg 放进 prev
-      setMessages((prev) => [...prev.filter((m) => m.id !== userMsg.id), userMsg, asstSeed]);
+
+      // 显示层：丢弃其他会话的残留、按当前会话重排，追加本条消息（切换竞态安全）
+      setMessages((prev) => [...prev.filter((m) => m.sessionId === sid && m.id !== userMsg.id), userMsg, asstSeed]);
 
       // 新会话自动用首条消息命名
       const list = await db.listSessions();
@@ -175,10 +156,10 @@ export default function App() {
       }
 
       const controller = new AbortController();
-      abortRef.current = controller;
-      setStreaming(true);
+      const st = { controller, asstId, partial: '', deleted: false };
+      streamsRef.current[sid] = st;
+      setActiveStreams((prev) => ({ ...prev, [sid]: true }));
 
-      let partial = '';
       try {
         const full = await streamChat({
           baseUrl: settings.baseUrl,
@@ -187,42 +168,42 @@ export default function App() {
           messages: history,
           signal: controller.signal,
           onDelta: (_delta, fullText) => {
-            partial = fullText;
+            st.partial = fullText;
             setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, content: fullText } : m)));
           },
         });
-        const done = { ...asstSeed, content: full || '（无回复）', streaming: false };
-        setMessages((prev) => prev.map((m) => (m.id === asstId ? done : m)));
-        await db.putMessage({
-          id: done.id,
-          sessionId: done.sessionId,
-          role: done.role,
-          content: done.content,
-          createdAt: done.createdAt,
-        });
-        await touchSession(sid);
+        const finalText = full || '（无回复）';
+        setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, content: finalText, streaming: false } : m)));
+        if (!st.deleted) {
+          await db.putMessage({ id: asstId, sessionId: sid, role: 'assistant', content: finalText, createdAt: asstSeed.createdAt });
+          await touchSession(sid);
+        }
       } catch (err) {
         const isAbort = err && err.name === 'AbortError';
-        const finalText = partial || (isAbort ? '（已停止）' : `⚠️ ${err?.message || '请求失败'}`);
-        const done = { ...asstSeed, content: finalText, streaming: false };
-        setMessages((prev) => prev.map((m) => (m.id === asstId ? done : m)));
-        await db.putMessage({
-          id: done.id,
-          sessionId: done.sessionId,
-          role: done.role,
-          content: done.content,
-          createdAt: done.createdAt,
-        });
+        const finalText = st.partial || (isAbort ? '（已停止）' : `⚠️ ${err?.message || '请求失败'}`);
+        setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, content: finalText, streaming: false } : m)));
+        if (!st.deleted) {
+          await db.putMessage({ id: asstId, sessionId: sid, role: 'assistant', content: finalText, createdAt: asstSeed.createdAt });
+        }
       } finally {
-        setStreaming(false);
-        abortRef.current = null;
+        delete streamsRef.current[sid];
+        setActiveStreams((prev) => {
+          const next = { ...prev };
+          delete next[sid];
+          return next;
+        });
       }
     },
-    [streaming, currentId, apiConfigured, settings, touchSession]
+    [currentId, apiConfigured, settings, touchSession]
   );
 
+  const handleStop = useCallback(() => {
+    const st = currentId && streamsRef.current[currentId];
+    if (st) st.controller.abort();
+  }, [currentId]);
+
   return (
-    <div className={`app ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
+    <div className="app">
       <Sidebar
         sessions={sessions}
         currentId={currentId}
@@ -230,29 +211,16 @@ export default function App() {
         onSelect={handleSelect}
         onNew={handleNew}
         onDelete={handleDelete}
-        onExport={handleExport}
-        onOpenSettings={openSettings}
-        onToggle={() => setSidebarOpen((v) => !v)}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
-      {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
-      {!sidebarOpen && (
-        <button
-          className="floating-toggle"
-          title="展开侧边栏"
-          aria-label="展开侧边栏"
-          onClick={() => setSidebarOpen(true)}
-        >
-          ☰
-        </button>
-      )}
       <ChatView
         messages={messages}
-        streaming={streaming}
+        streaming={isStreamingHere}
         hasSession={Boolean(currentId)}
         apiConfigured={apiConfigured}
         onOpenSettings={() => setSettingsOpen(true)}
         onSend={handleSend}
-        onStop={() => abortRef.current?.abort()}
+        onStop={handleStop}
       />
       {settingsOpen && (
         <SettingsModal

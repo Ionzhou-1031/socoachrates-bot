@@ -6,3 +6,5 @@ dist/
 .npm-cache/
 .npmrc
 node_modules/
+eval/runner-config.json
+eval/results/

@@ -1,5 +1,27 @@
 # 更新日志
 
+## 2026-12-17 · 修复与评测集
+
+### 前端（client/）
+
+- **修复"有时显示不回复"**：
+  - 流式解析支持 `delta.reasoning_content`，与正文分开判断；
+  - 流结束但正文为空时给出明确错误：推理型模型（如 deepseek-reasoner）的思考占满 max_tokens → 提示改用对话模型（如 deepseek-chat）；完全无内容 → 提示可能是限流、模型不支持流式或模型名有误；
+  - 不再静默显示"（无回复）"，错误原因以 ⚠️ 形式显示在气泡里。
+- **修复切换会话无法继续上一个对话**：流式状态从全局单例改为**按会话隔离**——
+  - 切走会话不打断正在生成的回复：后台继续流式并自动落库；
+  - 切回会话时把进行中的回复气泡（含已生成内容）合并回界面，继续滚动显示；
+  - "停止"只停当前会话的回复；会话 A 生成中可去会话 B 正常发送，两路流互不影响；
+  - 同一会话内禁止并发发送；删除会话时取消其进行中的回复，并防止其落库成孤儿消息。
+- 等待首字期间气泡显示"正在思考…"提示。
+
+### 评测（eval/）
+
+- **评测集格式升级为 8 列**：前 5 列（id / category / input / expected_behavior / pass_criteria）为评测集本体；后 3 列（空列 / results / note）记录跑测结果，results 只允许"通过 / 模糊 / 不通过"。
+- `validate_eval_csv.py` 同步升级：要求 UTF-8 带 BOM（中文 Excel 兼容）、允许 LF 或 CRLF 换行、校验 8 列结构与 results 取值，校验项文档一并更新。
+- 新增 `run_eval.mjs`：零依赖批量跑测脚本，与网站完全同参（同一 system prompt、temperature 0.3、top_p 0.9、max_tokens 2048、单轮对话）；支持 `--dry`、`--ids`、`--from/--to` 与 `runner-config.json`（已 gitignore）配置，结果写入 `eval/results/`（已 gitignore）。
+- 新增 `socoachrates-eval-set.standard-backup.csv`：标准评测集备份。
+
 ## 2026-12-17
 
 ### 提示词与规则（skill/）

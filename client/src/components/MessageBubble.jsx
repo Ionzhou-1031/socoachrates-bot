@@ -24,6 +24,7 @@ export default function MessageBubble({ message }) {
               <span />
               <span />
               <span />
+              <span className="think-label">正在思考…</span>
             </div>
           )}
         </div>

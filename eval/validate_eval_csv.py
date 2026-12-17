@@ -5,14 +5,17 @@
     python validate_eval_csv.py [csv路径]
 
 校验项:
-  1. UTF-8 编码、无 BOM、无 CR
-  2. 表头固定为 id,category,input,expected_behavior,pass_criteria
-  3. 每行恰好 5 列、字段非空、字段内无换行
+  1. UTF-8 编码、带 BOM（中文 Excel 兼容）、换行为 LF 或 CRLF（不允许孤立 CR）
+  2. 表头固定为 id,category,input,expected_behavior,pass_criteria,,results,note
+     （前 5 列为评测集本体，后 3 列为跑测记录：空列、结果、备注）
+  3. 每行恰好 8 列、前 5 列非空、字段内无换行
   4. id 唯一、用例数 >= 22
   5. category 覆盖全部 8 个规定类别，每个类别至少 3 条，无未知类别
-  6. 含 ASCII 逗号/引号的字段按 CSV 规范转义后能正确解析（重点检查 评分-01）
+  6. results 只允许：空 / 通过 / 模糊 / 不通过
+  7. 含 ASCII 逗号/引号的字段按 CSV 规范转义后能正确解析（重点检查 评分-01）
 """
 import csv
+import re
 import sys
 
 try:
@@ -31,7 +34,9 @@ REQUIRED_CATEGORIES = [
     "用户是进阶者",
 ]
 
-HEADER = ["id", "category", "input", "expected_behavior", "pass_criteria"]
+# 前 5 列为评测集本体；后 3 列为跑测记录（空列、results、note），不参与本体校验
+HEADER = ["id", "category", "input", "expected_behavior", "pass_criteria", "", "results", "note"]
+ALLOWED_RESULTS = {"", "通过", "模糊", "不通过"}
 
 
 def fail(path, errors):
@@ -45,15 +50,15 @@ def main(path):
     with open(path, "rb") as f:
         raw = f.read()
     errors = []
-    if raw.startswith(b"\xef\xbb\xbf"):
-        errors.append("文件含 UTF-8 BOM，应为无 BOM 的 UTF-8")
+    if not raw.startswith(b"\xef\xbb\xbf"):
+        errors.append("文件缺少 UTF-8 BOM（中文版 Excel 会乱码），请保留 BOM")
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as e:
         errors.append("不是 UTF-8 编码: %s" % e)
         return fail(path, errors)
-    if "\r" in text:
-        errors.append("文件含 CR，应为纯 LF 换行")
+    if re.search(r"\r(?!\n)", text):
+        errors.append("文件含孤立 CR（非 CRLF），换行应为 LF 或 CRLF")
 
     rows = list(csv.reader(text.splitlines()))
     if not rows:
@@ -68,12 +73,14 @@ def main(path):
     special_rows = []
     allowed = set(REQUIRED_CATEGORIES)
     for i, row in enumerate(data, start=2):
-        if len(row) != 5:
-            errors.append("第 %d 行列数为 %d，应为 5" % (i, len(row)))
+        if len(row) != 8:
+            errors.append("第 %d 行列数为 %d，应为 8" % (i, len(row)))
             continue
-        rid, cat, inp, exp, crit = row
+        rid, cat, inp, exp, crit, _blank, results, note = row
         if not all([rid, cat, inp, exp, crit]):
-            errors.append("第 %d 行存在空字段" % i)
+            errors.append("第 %d 行存在空字段（前 5 列为必填）" % i)
+        if results not in ALLOWED_RESULTS:
+            errors.append("第 %d 行 results 值非法: %r（只允许 通过/模糊/不通过/空）" % (i, results))
         if any("\n" in fld for fld in row):
             errors.append("第 %d 行字段内含换行" % i)
         if rid in ids:

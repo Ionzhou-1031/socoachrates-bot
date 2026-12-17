@@ -59,6 +59,7 @@ export async function streamChat({ baseUrl, apiKey, model, messages, signal, onD
   let buffer = '';
   let full = '';
   let gotContent = false;
+  let gotReasoning = false;
   let upstreamError = null;
 
   while (true) {
@@ -92,15 +93,26 @@ export async function streamChat({ baseUrl, apiKey, model, messages, signal, onD
         continue;
       }
 
-      const delta = json.choices && json.choices[0] && json.choices[0].delta && json.choices[0].delta.content;
-      if (typeof delta === 'string' && delta) {
+      const delta = json.choices && json.choices[0] && json.choices[0].delta;
+      const content = delta && typeof delta.content === 'string' ? delta.content : '';
+      const reasoning = delta && typeof delta.reasoning_content === 'string' ? delta.reasoning_content : '';
+      if (reasoning) gotReasoning = true;
+      if (content) {
         gotContent = true;
-        full += delta;
-        onDelta(delta, full);
+        full += content;
+        onDelta(content, full);
       }
     }
   }
 
   if (upstreamError && !gotContent) throw upstreamError;
+  if (!gotContent) {
+    if (gotReasoning) {
+      throw new Error(
+        '模型只返回了思考过程、没有正文。推理型模型（如 deepseek-reasoner）的思考可能占满了 max_tokens（2048）。建议在设置里改用对话模型（如 deepseek-chat）。'
+      );
+    }
+    throw new Error('API 未返回任何内容。可能是限流、模型不支持流式输出，或模型名有误。请稍后重试，或检查设置里的模型名。');
+  }
   return full;
 }
