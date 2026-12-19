@@ -22,8 +22,14 @@ export function loadSettings() {
   }
 }
 
+/** 保存设置；返回是否成功（localStorage 被浏览器禁用时会失败） */
 export function saveSettings(settings) {
-  localStorage.setItem(KEY, JSON.stringify(settings));
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 三项都填了才算已配置 API */

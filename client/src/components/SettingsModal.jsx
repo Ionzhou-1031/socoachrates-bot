@@ -1,18 +1,33 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 export default function SettingsModal({ settings, onSave, onClose }) {
-  const [form, setForm] = useState({
-    baseUrl: settings.baseUrl || '',
-    apiKey: settings.apiKey || '',
-    model: settings.model || '',
-  });
+  const baseRef = useRef(null);
+  const keyRef = useRef(null);
+  const modelRef = useRef(null);
   const [showKey, setShowKey] = useState(false);
+  const [error, setError] = useState('');
 
-  const valid = form.baseUrl.trim() !== '' && form.apiKey.trim() !== '' && form.model.trim() !== '';
-
+  // 保存时直接从 DOM 读值：浏览器/密码管理器自动填充的内容也能拿到，
+  // 不依赖 React 状态，避免"填了但保存键无效"的问题
   const save = () => {
-    if (!valid) return;
-    onSave({ baseUrl: form.baseUrl.trim(), apiKey: form.apiKey.trim(), model: form.model.trim() });
+    const baseUrl = baseRef.current.value.trim();
+    const apiKey = keyRef.current.value.trim();
+    const model = modelRef.current.value.trim();
+
+    const missing = [];
+    if (!baseUrl) missing.push('Base URL');
+    if (!apiKey) missing.push('API Key');
+    if (!model) missing.push('模型名');
+    if (missing.length > 0) {
+      setError(`请填写：${missing.join('、')}`);
+      return;
+    }
+    if (!/^https?:\/\//i.test(baseUrl)) {
+      setError('Base URL 需要以 http(s):// 开头，例如 https://api.deepseek.com/v1');
+      return;
+    }
+    setError('');
+    onSave({ baseUrl, apiKey, model });
   };
 
   return (
@@ -32,19 +47,20 @@ export default function SettingsModal({ settings, onSave, onClose }) {
           <label>
             Base URL
             <input
-              value={form.baseUrl}
+              ref={baseRef}
+              defaultValue={settings.baseUrl || ''}
               placeholder="https://api.deepseek.com/v1"
-              onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
             />
           </label>
           <label>
             API Key
             <div className="key-row">
               <input
+                ref={keyRef}
                 type={showKey ? 'text' : 'password'}
-                value={form.apiKey}
+                defaultValue={settings.apiKey || ''}
                 placeholder="sk-..."
-                onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
+                autoComplete="off"
               />
               <button type="button" className="key-toggle" onClick={() => setShowKey(!showKey)}>
                 {showKey ? '隐藏' : '显示'}
@@ -54,9 +70,9 @@ export default function SettingsModal({ settings, onSave, onClose }) {
           <label>
             模型名
             <input
-              value={form.model}
+              ref={modelRef}
+              defaultValue={settings.model || ''}
               placeholder="deepseek-chat"
-              onChange={(e) => setForm({ ...form, model: e.target.value })}
             />
           </label>
         </div>
@@ -69,11 +85,13 @@ export default function SettingsModal({ settings, onSave, onClose }) {
           欢迎将对话导出后发送到 userzhou1031@gmail.com，您的评测是开发者改进网站的重要资源。
         </div>
 
+        {error && <div className="save-error">⚠️ {error}</div>}
+
         <div className="modal-foot">
           <button className="btn-cancel" onClick={onClose}>
             取消
           </button>
-          <button className="btn-primary" disabled={!valid} onClick={save}>
+          <button className="btn-primary" onClick={save}>
             保存
           </button>
         </div>

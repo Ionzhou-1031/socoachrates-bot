@@ -292,7 +292,13 @@ export default function App() {
         <SettingsModal
           settings={settings}
           onSave={(s) => {
-            saveSettings(s);
+            const ok = saveSettings(s);
+            if (!ok) {
+              window.alert(
+                '保存失败：浏览器禁止了本地存储（localStorage）。请检查隐私模式 / 站点数据设置后重试。'
+              );
+              return; // 保存失败不关闭弹窗
+            }
             setSettings(s);
             setSettingsOpen(false);
           }}
