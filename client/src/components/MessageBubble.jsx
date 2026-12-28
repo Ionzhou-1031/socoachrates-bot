@@ -27,6 +27,18 @@ export default function MessageBubble({ message }) {
             </div>
           )}
         </div>
+        {message.cards && message.cards.length > 0 && (
+          <div className="inline-cards">
+            {message.cards.map((c) => (
+              <div className="inline-card" key={c.id}>
+                <div className="ic-term">📖 {c.term}</div>
+                <div className="ic-explain">{c.explain}</div>
+                {c.source && <div className="ic-source">出处：{c.source}</div>}
+                {c.link && <div className="ic-link">关联：{c.link}</div>}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
       {isUser && <div className="avatar you">你</div>}
     </div>

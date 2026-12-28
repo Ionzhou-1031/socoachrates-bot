@@ -1,6 +1,6 @@
-// IndexedDB 封装：会话（sessions）与消息（messages），刷新页面后数据不丢。
+// IndexedDB 封装：会话（sessions）、消息（messages）、知识词条（knowledge），刷新页面后数据不丢。
 const DB_NAME = 'socoachrates-bot';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise = null;
 
@@ -16,6 +16,11 @@ function openDB() {
         if (!db.objectStoreNames.contains('messages')) {
           const store = db.createObjectStore('messages', { keyPath: 'id' });
           store.createIndex('sessionId', 'sessionId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('knowledge')) {
+          const store = db.createObjectStore('knowledge', { keyPath: 'id' });
+          store.createIndex('sessionId', 'sessionId', { unique: false });
+          store.createIndex('messageId', 'messageId', { unique: false });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -60,6 +65,34 @@ export async function getMessages(sessionId) {
 
 export async function putMessage(message) {
   return tx('messages', 'readwrite', (s) => s.put(message));
+}
+
+// ---------- 知识词条 ----------
+export async function putKnowledgeBatch(cards) {
+  return openDB().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const t = db.transaction('knowledge', 'readwrite');
+        const store = t.objectStore('knowledge');
+        cards.forEach((c) => store.put(c));
+        t.oncomplete = () => resolve();
+        t.onerror = () => reject(t.error);
+        t.onabort = () => reject(t.error);
+      })
+  );
+}
+
+export async function listKnowledge() {
+  const all = await tx('knowledge', 'readonly', (s) => s.getAll());
+  return all.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+export async function getKnowledgeBySession(sessionId) {
+  return tx('knowledge', 'readonly', (s) => s.index('sessionId').getAll(sessionId));
+}
+
+export async function deleteKnowledge(id) {
+  return tx('knowledge', 'readwrite', (s) => s.delete(id));
 }
 
 /** 删除会话及其全部消息 */

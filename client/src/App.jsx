@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Sidebar from './components/Sidebar.jsx';
 import ChatView from './components/ChatView.jsx';
+import KnowledgeView from './components/KnowledgeView.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
 import * as db from './db.js';
 import { streamChat } from './api.js';
@@ -17,6 +18,9 @@ export default function App() {
     if (typeof window === 'undefined') return true;
     return !window.matchMedia('(max-width: 720px)').matches;
   });
+  // 主视图：chat（对话）| knowledge（知识词条库）
+  const [view, setView] = useState('chat');
+  const [allCards, setAllCards] = useState([]);
   // 每个会话独立的活动流：sid -> true（仅用于界面状态）；控制器等放在 streamsRef
   const [activeStreams, setActiveStreams] = useState({});
   const streamsRef = useRef({}); // sid -> { controller, asstId, partial, deleted }
@@ -35,16 +39,29 @@ export default function App() {
     }
   }, []);
 
-  // 切换会话时加载其消息；若该会话有进行中的回复，把实时气泡合并回来，不丢内容
+  // 词条库视图：每次进入时刷新全部词条
+  useEffect(() => {
+    if (view === 'knowledge') {
+      db.listKnowledge().then(setAllCards).catch(console.error);
+    }
+  }, [view]);
+
+  // 切换会话时加载其消息（并把该会话的词条卡片附着到对应消息上）；
+  // 若该会话有进行中的回复，把实时气泡合并回来，不丢内容
   useEffect(() => {
     if (!currentId) {
       setMessages([]);
       return;
     }
     let live = true;
-    db.getMessages(currentId)
-      .then((msgs) => {
+    Promise.all([db.getMessages(currentId), db.getKnowledgeBySession(currentId)])
+      .then(([msgs, cards]) => {
         if (!live) return;
+        const byMsg = {};
+        cards.forEach((c) => {
+          (byMsg[c.messageId] = byMsg[c.messageId] || []).push(c);
+        });
+        msgs = msgs.map((m) => (byMsg[m.id] ? { ...m, cards: byMsg[m.id] } : m));
         const st = streamsRef.current[currentId];
         let combined = msgs;
         if (st) {
@@ -93,14 +110,21 @@ export default function App() {
   const handleNew = useCallback(() => {
     setCurrentId(null);
     setMessages([]);
+    setView('chat');
     if (isMobile()) setSidebarOpen(false);
   }, []);
 
   const handleSelect = useCallback((id) => {
     if (id === currentId) return;
     setCurrentId(id);
+    setView('chat');
     if (isMobile()) setSidebarOpen(false);
   }, [currentId]);
+
+  const toggleView = useCallback(() => {
+    setView((v) => (v === 'chat' ? 'knowledge' : 'chat'));
+    if (isMobile()) setSidebarOpen(false);
+  }, []);
 
   const openSettings = useCallback(() => {
     setSettingsOpen(true);
@@ -164,6 +188,18 @@ export default function App() {
     [currentId]
   );
 
+  // 词条库操作
+  const handleDeleteCard = useCallback(async (c) => {
+    if (!window.confirm(`删除词条「${c.term}」？`)) return;
+    await db.deleteKnowledge(c.id);
+    setAllCards((prev) => prev.filter((x) => x.id !== c.id));
+  }, []);
+
+  const handleJumpToCardSession = useCallback((sid) => {
+    setCurrentId(sid);
+    setView('chat');
+  }, []);
+
   const handleSend = useCallback(
     async (text) => {
       const content = text.trim();
@@ -214,29 +250,55 @@ export default function App() {
       setActiveStreams((prev) => ({ ...prev, [sid]: true }));
 
       try {
-        const full = await streamChat({
+        const { text, cards } = await streamChat({
           baseUrl: settings.baseUrl,
           apiKey: settings.apiKey,
           model: settings.model,
           messages: history,
           signal: controller.signal,
           onDelta: (_delta, fullText) => {
-            st.partial = fullText;
-            setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, content: fullText } : m)));
+            // 词条块在回复末尾，流式过程中不显示标记与半成品 JSON
+            const visible = fullText.includes('<knowledge>')
+              ? fullText.slice(0, fullText.indexOf('<knowledge>'))
+              : fullText;
+            st.partial = visible;
+            setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, content: visible } : m)));
           },
         });
-        const finalText = full || '（无回复）';
-        setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, content: finalText, streaming: false } : m)));
+        const finalText = text || '（无回复）';
+        const cardObjs = cards.map((c) => ({
+          id: crypto.randomUUID(),
+          sessionId: sid,
+          messageId: asstId,
+          createdAt: Date.now(),
+          ...c,
+        }));
+        const done = { ...asstSeed, content: finalText, streaming: false, cards: cardObjs };
+        setMessages((prev) => prev.map((m) => (m.id === asstId ? done : m)));
         if (!st.deleted) {
-          await db.putMessage({ id: asstId, sessionId: sid, role: 'assistant', content: finalText, createdAt: asstSeed.createdAt });
+          await db.putMessage({
+            id: asstId,
+            sessionId: sid,
+            role: 'assistant',
+            content: finalText,
+            createdAt: asstSeed.createdAt,
+          });
+          if (cardObjs.length > 0) await db.putKnowledgeBatch(cardObjs);
           await touchSession(sid);
         }
       } catch (err) {
         const isAbort = err && err.name === 'AbortError';
         const finalText = st.partial || (isAbort ? '（已停止）' : `⚠️ ${err?.message || '请求失败'}`);
-        setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, content: finalText, streaming: false } : m)));
+        const done = { ...asstSeed, content: finalText, streaming: false };
+        setMessages((prev) => prev.map((m) => (m.id === asstId ? done : m)));
         if (!st.deleted) {
-          await db.putMessage({ id: asstId, sessionId: sid, role: 'assistant', content: finalText, createdAt: asstSeed.createdAt });
+          await db.putMessage({
+            id: asstId,
+            sessionId: sid,
+            role: 'assistant',
+            content: finalText,
+            createdAt: asstSeed.createdAt,
+          });
         }
       } finally {
         delete streamsRef.current[sid];
@@ -260,11 +322,13 @@ export default function App() {
       <Sidebar
         sessions={sessions}
         currentId={currentId}
+        view={view}
         apiConfigured={apiConfigured}
         onSelect={handleSelect}
         onNew={handleNew}
         onDelete={handleDelete}
         onExport={handleExport}
+        onToggleView={toggleView}
         onOpenSettings={openSettings}
         onToggle={() => setSidebarOpen((v) => !v)}
       />
@@ -279,15 +343,25 @@ export default function App() {
           ☰
         </button>
       )}
-      <ChatView
-        messages={messages}
-        streaming={isStreamingHere}
-        hasSession={Boolean(currentId)}
-        apiConfigured={apiConfigured}
-        onOpenSettings={openSettings}
-        onSend={handleSend}
-        onStop={handleStop}
-      />
+      {view === 'knowledge' ? (
+        <KnowledgeView
+          cards={allCards}
+          sessions={sessions}
+          onDelete={handleDeleteCard}
+          onJump={handleJumpToCardSession}
+          onBack={() => setView('chat')}
+        />
+      ) : (
+        <ChatView
+          messages={messages}
+          streaming={isStreamingHere}
+          hasSession={Boolean(currentId)}
+          apiConfigured={apiConfigured}
+          onOpenSettings={openSettings}
+          onSend={handleSend}
+          onStop={handleStop}
+        />
+      )}
       {settingsOpen && (
         <SettingsModal
           settings={settings}

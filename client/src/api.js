@@ -8,9 +8,35 @@ const TOP_P = 0.9;
 const MAX_TOKENS = 2048;
 const MAX_MESSAGES = 40; // 最近 20 轮
 
+// 词条块：<knowledge> 独占一行 + 代码块内 JSON 数组 + </knowledge> 独占一行，且必须在回复末尾
+const KNOWLEDGE_RE = /<knowledge>\s*```(?:json)?\s*([\s\S]*?)\s*```\s*<\/knowledge>\s*$/;
+
+/** 从回复末尾提取知识词条；解析失败时保留原文（不吞内容） */
+function extractKnowledge(text) {
+  const m = text.match(KNOWLEDGE_RE);
+  if (!m) return { text, cards: [] };
+  let cards = [];
+  try {
+    const arr = JSON.parse(m[1].trim());
+    if (Array.isArray(arr)) {
+      cards = arr
+        .filter((c) => c && typeof c === 'object' && typeof c.term === 'string' && c.term.trim() !== '')
+        .map((c) => ({
+          term: String(c.term).trim(),
+          explain: String(c.explain || '').trim(),
+          source: String(c.source || '').trim(),
+          link: String(c.link || '').trim(),
+        }));
+    }
+  } catch {
+    return { text, cards: [] };
+  }
+  return { text: text.slice(0, m.index).trimEnd(), cards };
+}
+
 /**
  * 流式聊天。
- * @returns 完整回复文本；若上游出错且没有任何内容，抛出错误。
+ * @returns { text, cards } 完整回复正文与解析出的知识词条；若上游出错且没有任何内容，抛出错误。
  */
 export async function streamChat({ baseUrl, apiKey, model, messages, signal, onDelta }) {
   const url = baseUrl.trim().replace(/\/+$/, '') + '/chat/completions';
@@ -114,5 +140,5 @@ export async function streamChat({ baseUrl, apiKey, model, messages, signal, onD
     }
     throw new Error('API 未返回任何内容。可能是限流、模型不支持流式输出，或模型名有误。请稍后重试，或检查设置里的模型名。');
   }
-  return full;
+  return extractKnowledge(full);
 }

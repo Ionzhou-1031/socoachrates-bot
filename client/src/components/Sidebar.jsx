@@ -10,7 +10,7 @@ function fmtTime(ts) {
   return d.toLocaleDateString('zh-CN', sameYear ? { month: 'numeric', day: 'numeric' } : { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
 
-export default function Sidebar({ sessions, currentId, apiConfigured, onSelect, onNew, onDelete, onExport, onOpenSettings, onToggle }) {
+export default function Sidebar({ sessions, currentId, view, apiConfigured, onSelect, onNew, onDelete, onExport, onToggleView, onOpenSettings, onToggle }) {
   return (
     <aside className="sidebar">
       <div className="sidebar-brand">
@@ -28,6 +28,13 @@ export default function Sidebar({ sessions, currentId, apiConfigured, onSelect, 
 
       <button className="btn-new" onClick={onNew}>
         ＋ 新对话
+      </button>
+
+      <button
+        className={`btn-knowledge ${view === 'knowledge' ? 'active' : ''}`}
+        onClick={onToggleView}
+      >
+        📖 词条库
       </button>
 
       <div className="session-list">
