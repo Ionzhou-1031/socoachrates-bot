@@ -4,7 +4,7 @@
  *
  * 原理：与网站 socoachrates-bot/client/src/api.js 完全同参——
  *   同一条 system prompt（skill/system_prompt.md）、temperature 0.3、top_p 0.9、
- *   max_tokens 2048、单轮对话（每条用例等于网站里的"新建会话 + 发一条 input"）。
+ *   max_tokens 4096、单轮对话（每条用例等于网站里的"新建会话 + 发一条 input"）。
  *
  * 用法：
  *   node run_eval.mjs                     # 读取同目录 runner-config.json 的配置，跑全部用例
@@ -33,7 +33,7 @@ const RESULTS_DIR = path.join(__dirname, 'results');
 // 与网站 api.js 保持一致的生成参数
 const TEMPERATURE = 0.3;
 const TOP_P = 0.9;
-const MAX_TOKENS = 2048;
+const MAX_TOKENS = 4096;
 const REQUEST_TIMEOUT_MS = 120000;
 const RETRY_MS = 2000;
 

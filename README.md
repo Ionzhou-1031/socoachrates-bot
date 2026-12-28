@@ -17,7 +17,7 @@
 4. **聊天记录持久化**：全部会话与消息存浏览器 IndexedDB，刷新不丢。
 5. **侧边栏历史会话**：按更新时间排序，点击可回顾任意历史会话并**带着完整上下文继续聊**（自动携带最近 20 轮）。
 6. **流式输出**：回复逐字输出，可随时点"停止"。
-7. **生成参数**（来自 `recommended_config.json`）：temperature 0.3、top_p 0.9、max_tokens 2048、上下文 20 轮。
+7. **生成参数**（来自 `recommended_config.json`）：temperature 0.3、top_p 0.9、max_tokens 4096、上下文 20 轮。
 
 ## 快速开始
 
