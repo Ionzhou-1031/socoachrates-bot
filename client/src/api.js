@@ -24,7 +24,7 @@ const SUMMARY_INSTRUCTION = `
    - "dimensions"：恰好 7 个元素的数组，顺序与第 5 节评分维度一致，名称固定为："前提—结论结构可识别性"、"前提/概念清晰度"、"推理形式正确性"、"前提/证据的真实性与充分性"、"对反例与反驳的考虑"、"常见谬误识别"、"表达与结构清晰度"；每个元素为 {"name": 维度名, "score": 1到5的整数, "reason": "一句话评分理由，引用用户原话中的具体词句"}；
 3. 本轮不输出知识词条块；除评语外不写其他正文。`;
 
-/** 从回复末尾提取知识词条；解析失败时保留原文（不吞内容） */
+/** 从回复末尾提取知识词条；块完整但 JSON 非法、或块未闭合时，一律把块从正文剥离（机器格式不泄漏给用户） */
 function extractKnowledge(text) {
   const m = text.match(KNOWLEDGE_RE);
   if (!m) return { text, cards: [] };
@@ -42,19 +42,19 @@ function extractKnowledge(text) {
         }));
     }
   } catch {
-    return { text, cards: [] };
+    cards = [];
   }
   return { text: text.slice(0, m.index).trimEnd(), cards };
 }
 
-/** 从回复末尾提取小结（评语 + 七维评分）；解析失败或维度为空时视为无小结 */
+/** 从回复末尾提取小结（评语 + 七维评分）；块完整但 JSON 非法、缺维度时同样把块剥离，不泄漏给用户 */
 function extractSummary(text) {
   const m = text.match(SUMMARY_RE);
   if (!m) return { text, summary: null };
   try {
     const obj = JSON.parse(m[1].trim());
     if (!obj || typeof obj !== 'object' || !Array.isArray(obj.dimensions) || obj.dimensions.length === 0) {
-      return { text, summary: null };
+      return { text: text.slice(0, m.index).trimEnd(), summary: null };
     }
     const clampScore = (v) => {
       const n = Math.round(Number(v));
@@ -68,7 +68,7 @@ function extractSummary(text) {
         reason: String(d.reason || '').trim(),
       }))
       .filter((d) => d.score >= 1);
-    if (dimensions.length === 0) return { text, summary: null };
+    if (dimensions.length === 0) return { text: text.slice(0, m.index).trimEnd(), summary: null };
     return {
       text: text.slice(0, m.index).trimEnd(),
       summary: {
@@ -77,8 +77,17 @@ function extractSummary(text) {
       },
     };
   } catch {
-    return { text, summary: null };
+    return { text: text.slice(0, m.index).trimEnd(), summary: null };
   }
+}
+
+/** 剥离末尾未闭合的块标记（流被停止/断网截断时，块没有结尾，正则匹配不到） */
+function stripIncompleteBlock(text, open, close) {
+  const start = text.lastIndexOf(open);
+  if (start >= 0 && !text.slice(start).includes(close)) {
+    return text.slice(0, start).trimEnd();
+  }
+  return text;
 }
 
 /**
@@ -194,5 +203,11 @@ export async function streamChat({ baseUrl, apiKey, model, messages, signal, onD
   // 小结块在最后，先提取；剩余文本再提取词条
   const { text: afterSummary, summary } = extractSummary(full);
   const { text, cards } = extractKnowledge(afterSummary);
-  return { text, cards, summary };
+  // 保险：剥离任何未闭合的块标记（流被截断时，半截 JSON 不允许进入正文/导出）
+  const clean = stripIncompleteBlock(
+    stripIncompleteBlock(text, '<summary>', '</summary>'),
+    '<knowledge>',
+    '</knowledge>'
+  );
+  return { text: clean, cards, summary };
 }

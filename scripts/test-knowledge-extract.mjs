@@ -18,7 +18,7 @@ function extractKnowledge(text) {
         }));
     }
   } catch {
-    return { text, cards: [] };
+    cards = [];
   }
   return { text: text.slice(0, m.index).trimEnd(), cards };
 }
@@ -47,15 +47,15 @@ const t3 = '正常回复，没有词条。';
 const r3 = extractKnowledge(t3);
 check('无块原样返回', r3.text === t3 && r3.cards.length === 0);
 
-// 4. 非法 JSON → 保留原文（不吞内容）
+// 4. 非法 JSON（块完整）→ 剥离块、保留正文前的部分
 const t4 = '回复。\n<knowledge>\n```\n[not json\n```\n</knowledge>';
 const r4 = extractKnowledge(t4);
-check('非法 JSON 保留原文', r4.text === t4 && r4.cards.length === 0);
+check('非法 JSON 剥离块', r4.text === '回复。' && r4.cards.length === 0);
 
-// 5. 词条块不在末尾 → 不提取
+// 5. 词条块不在末尾 → 不提取（原文不动）
 const t5 = '回复。\n<knowledge>\n```\n[{"term":"A","explain":"a","source":"s","link":"l"}]\n```\n</knowledge>\n后面还有话。';
 const r5 = extractKnowledge(t5);
-check('非末尾不提取', r5.cards.length === 0);
+check('非末尾不提取', r5.cards.length === 0 && r5.text === t5);
 
 // 6. 流式中间态（无闭合）→ 不提取、不误伤
 const t6 = '回复。\n<knowledge>\n```\n[{"term":"A"';
@@ -65,6 +65,16 @@ check('流式中间态不提取', r6.cards.length === 0);
 // 7. 显示过滤（onDelta 用的 split）
 const vis = t1.includes('<knowledge>') ? t1.slice(0, t1.indexOf('<knowledge>')) : t1;
 check('流式可见部分不含标记', !vis.includes('<knowledge>') && vis.includes('你的前提还没立住'));
+
+// 8. 未闭合块（流被截断）→ stripIncompleteBlock 剥掉半截 JSON
+const t8 = '完整的回复正文。\n<knowledge>\n```\n[{"term":"白板说","explain":"洛克认为人心出生时像一张白纸","source":"洛克","link';
+const stripIncomplete = (txt, open, close) => {
+  const start = txt.lastIndexOf(open);
+  if (start >= 0 && !txt.slice(start).includes(close)) return txt.slice(0, start).trimEnd();
+  return txt;
+};
+const r8 = stripIncomplete(t6, '<knowledge>', '</knowledge>');
+check('未闭合词条块被剥离', r8 === '回复。');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

@@ -7,7 +7,7 @@ function extractSummary(text) {
   try {
     const obj = JSON.parse(m[1].trim());
     if (!obj || typeof obj !== 'object' || !Array.isArray(obj.dimensions) || obj.dimensions.length === 0) {
-      return { text, summary: null };
+      return { text: text.slice(0, m.index).trimEnd(), summary: null };
     }
     const clamp = (v) => {
       const n = Math.round(Number(v));
@@ -17,10 +17,10 @@ function extractSummary(text) {
       .filter((d) => d && typeof d === 'object' && typeof d.name === 'string' && d.name.trim() !== '')
       .map((d) => ({ name: String(d.name).trim(), score: clamp(d.score), reason: String(d.reason || '').trim() }))
       .filter((d) => d.score >= 1);
-    if (dimensions.length === 0) return { text, summary: null };
-    return { text: text.slice(0, m.index).trim(), summary: { comment: String(obj.comment || '').trim(), dimensions } };
+    if (dimensions.length === 0) return { text: text.slice(0, m.index).trimEnd(), summary: null };
+    return { text: text.slice(0, m.index).trimEnd(), summary: { comment: String(obj.comment || '').trim(), dimensions } };
   } catch {
-    return { text, summary: null };
+    return { text: text.slice(0, m.index).trimEnd(), summary: null };
   }
 }
 
@@ -53,15 +53,15 @@ const t2 = 'x\n<summary>\n```\n{"comment":"c","dimensions":[{"name":"推理形�
 const r2 = extractSummary(t2);
 check('分值钳制', r2.summary.dimensions[0].score === 5 && r2.summary.dimensions[1].score === 3);
 
-// 3. 非法 JSON → 无小结、原文保留
+// 3. 非法 JSON（块完整）→ 剥离块、保留正文
 const t3 = '评语。\n<summary>\n```\n[bad\n```\n</summary>';
 const r3 = extractSummary(t3);
-check('非法 JSON 保留原文', r3.text === t3 && r3.summary === null);
+check('非法 JSON 剥离块', r3.text === '评语。' && r3.summary === null);
 
-// 4. 缺 dimensions → 无小结
+// 4. 缺 dimensions → 无小结（块剥离）
 const t4 = 'x\n<summary>\n```\n{"comment":"只有评语"}\n```\n</summary>';
 const r4 = extractSummary(t4);
-check('缺 dimensions 无小结', r4.summary === null);
+check('缺 dimensions 无小结', r4.summary === null && r4.text === 'x');
 
 // 5. 小结块不在末尾 → 不提取
 const t5 = 'x\n<summary>\n```\n{"comment":"c","dimensions":[{"name":"a","score":3,"reason":""}]}\n```\n</summary>\n后面还有话。';
@@ -79,6 +79,16 @@ const strip = (t) => {
   return idxs.length > 0 ? t.slice(0, Math.min(...idxs)) : t;
 };
 check('流式可见部分不含标记', !strip(t1).includes('<summary>') && strip(t1).includes('你的论证有亮点'));
+
+// 8. 未闭合小结块（流被截断）→ stripIncompleteBlock 剥掉
+const t8 = '评语正文。\n<summary>\n```\n{"comment":"c","dimensi';
+const stripIncomplete = (txt, open, close) => {
+  const start = txt.lastIndexOf(open);
+  if (start >= 0 && !txt.slice(start).includes(close)) return txt.slice(0, start).trimEnd();
+  return txt;
+};
+const r8 = stripIncomplete(t6, '<summary>', '</summary>');
+check('未闭合小结块被剥离', r8 === 'x');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);
