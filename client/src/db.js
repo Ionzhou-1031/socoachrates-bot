@@ -1,6 +1,6 @@
-// IndexedDB 封装：会话（sessions）、消息（messages）、知识词条（knowledge），刷新页面后数据不丢。
+// IndexedDB 封装：会话（sessions）、消息（messages）、知识词条（knowledge）、话题小结（summaries），刷新页面后数据不丢。
 const DB_NAME = 'socoachrates-bot';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise = null;
 
@@ -19,6 +19,11 @@ function openDB() {
         }
         if (!db.objectStoreNames.contains('knowledge')) {
           const store = db.createObjectStore('knowledge', { keyPath: 'id' });
+          store.createIndex('sessionId', 'sessionId', { unique: false });
+          store.createIndex('messageId', 'messageId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('summaries')) {
+          const store = db.createObjectStore('summaries', { keyPath: 'id' });
           store.createIndex('sessionId', 'sessionId', { unique: false });
           store.createIndex('messageId', 'messageId', { unique: false });
         }
@@ -95,21 +100,35 @@ export async function deleteKnowledge(id) {
   return tx('knowledge', 'readwrite', (s) => s.delete(id));
 }
 
-/** 删除会话及其全部消息 */
+// ---------- 话题小结（结束对话并评分） ----------
+export async function putSummary(summary) {
+  return tx('summaries', 'readwrite', (s) => s.put(summary));
+}
+
+export async function getSummariesBySession(sessionId) {
+  return tx('summaries', 'readonly', (s) => s.index('sessionId').getAll(sessionId));
+}
+
+/** 删除会话及其全部消息、词条与小结 */
 export function deleteSession(id) {
   return openDB().then(
     (db) =>
       new Promise((resolve, reject) => {
-        const t = db.transaction(['sessions', 'messages'], 'readwrite');
+        const t = db.transaction(['sessions', 'messages', 'knowledge', 'summaries'], 'readwrite');
         t.objectStore('sessions').delete(id);
-        const cursorReq = t.objectStore('messages').index('sessionId').openCursor(IDBKeyRange.only(id));
-        cursorReq.onsuccess = () => {
-          const cursor = cursorReq.result;
-          if (cursor) {
-            cursor.delete();
-            cursor.continue();
-          }
+        const purge = (storeName) => {
+          const cursorReq = t.objectStore(storeName).index('sessionId').openCursor(IDBKeyRange.only(id));
+          cursorReq.onsuccess = () => {
+            const cursor = cursorReq.result;
+            if (cursor) {
+              cursor.delete();
+              cursor.continue();
+            }
+          };
         };
+        purge('messages');
+        purge('knowledge');
+        purge('summaries');
         t.oncomplete = () => resolve();
         t.onerror = () => reject(t.error);
         t.onabort = () => reject(t.error);

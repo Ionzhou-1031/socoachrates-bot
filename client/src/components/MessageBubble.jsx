@@ -1,5 +1,6 @@
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import SummaryCard from './SummaryCard.jsx';
 
 export default function MessageBubble({ message }) {
   const isUser = message.role === 'user';
@@ -39,6 +40,7 @@ export default function MessageBubble({ message }) {
             ))}
           </div>
         )}
+        {message.summary && <SummaryCard summary={message.summary} />}
       </div>
       {isUser && <div className="avatar you">你</div>}
     </div>

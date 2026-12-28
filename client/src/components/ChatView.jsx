@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import MessageBubble from './MessageBubble.jsx';
 
-export default function ChatView({ messages, streaming, hasSession, apiConfigured, onOpenSettings, onSend, onStop }) {
+export default function ChatView({ messages, streaming, hasSession, apiConfigured, onOpenSettings, onSend, onStop, onSummarize }) {
   const [input, setInput] = useState('');
   const listRef = useRef(null);
   const stickRef = useRef(true);
@@ -63,6 +63,11 @@ export default function ChatView({ messages, streaming, hasSession, apiConfigure
       )}
 
       <div className="composer">
+        {hasSession && !streaming && (
+          <button className="btn-summarize" title="结束这个话题并生成七维评分小结" onClick={onSummarize}>
+            📊 结束·评分
+          </button>
+        )}
         {streaming ? (
           <button className="btn-send stop" onClick={onStop}>
             停止

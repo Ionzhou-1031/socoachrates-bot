@@ -11,6 +11,19 @@ const MAX_MESSAGES = 40; // 最近 20 轮
 // 词条块：<knowledge> 独占一行 + 代码块内 JSON 数组 + </knowledge> 独占一行，且必须在回复末尾
 const KNOWLEDGE_RE = /<knowledge>\s*```(?:json)?\s*([\s\S]*?)\s*```\s*<\/knowledge>\s*$/;
 
+// 小结块：<summary> + JSON 对象 + </summary>（"结束对话并评分"按钮触发的特殊轮次）
+const SUMMARY_RE = /<summary>\s*```(?:json)?\s*([\s\S]*?)\s*```\s*<\/summary>\s*$/;
+
+// "结束对话并评分"的运行时指令：追加到 system prompt 末尾（不污染对话历史）
+const SUMMARY_INSTRUCTION = `
+
+【本轮特殊任务：结束对话并评分】用户刚刚点击了"结束对话并评分"按钮，这个话题到此结束。按以下要求回复：
+1. 先给一段 80 字以内的简要评语：一句话书式综合判定（演绎看"可靠/暂不可靠"，归纳看"有说服力/暂无说服力"）+ 最突出的一个优点和一个短板，大白话；
+2. 评语之后，在回复末尾输出一个 <summary> 块（格式与词条块相同：<summary> 独占一行、代码块内 JSON、</summary> 独占一行），JSON 对象恰好含两个字段：
+   - "comment"：上面这段简要评语全文；
+   - "dimensions"：恰好 7 个元素的数组，顺序与第 5 节评分维度一致，名称固定为："前提—结论结构可识别性"、"前提/概念清晰度"、"推理形式正确性"、"前提/证据的真实性与充分性"、"对反例与反驳的考虑"、"常见谬误识别"、"表达与结构清晰度"；每个元素为 {"name": 维度名, "score": 1到5的整数, "reason": "一句话评分理由，引用用户原话中的具体词句"}；
+3. 本轮不输出知识词条块；除评语外不写其他正文。`;
+
 /** 从回复末尾提取知识词条；解析失败时保留原文（不吞内容） */
 function extractKnowledge(text) {
   const m = text.match(KNOWLEDGE_RE);
@@ -34,11 +47,46 @@ function extractKnowledge(text) {
   return { text: text.slice(0, m.index).trimEnd(), cards };
 }
 
+/** 从回复末尾提取小结（评语 + 七维评分）；解析失败或维度为空时视为无小结 */
+function extractSummary(text) {
+  const m = text.match(SUMMARY_RE);
+  if (!m) return { text, summary: null };
+  try {
+    const obj = JSON.parse(m[1].trim());
+    if (!obj || typeof obj !== 'object' || !Array.isArray(obj.dimensions) || obj.dimensions.length === 0) {
+      return { text, summary: null };
+    }
+    const clampScore = (v) => {
+      const n = Math.round(Number(v));
+      return Number.isFinite(n) ? Math.min(5, Math.max(1, n)) : 0;
+    };
+    const dimensions = obj.dimensions
+      .filter((d) => d && typeof d === 'object' && typeof d.name === 'string' && d.name.trim() !== '')
+      .map((d) => ({
+        name: String(d.name).trim(),
+        score: clampScore(d.score),
+        reason: String(d.reason || '').trim(),
+      }))
+      .filter((d) => d.score >= 1);
+    if (dimensions.length === 0) return { text, summary: null };
+    return {
+      text: text.slice(0, m.index).trimEnd(),
+      summary: {
+        comment: String(obj.comment || '').trim(),
+        dimensions,
+      },
+    };
+  } catch {
+    return { text, summary: null };
+  }
+}
+
 /**
  * 流式聊天。
- * @returns { text, cards } 完整回复正文与解析出的知识词条；若上游出错且没有任何内容，抛出错误。
+ * @param {boolean} [summaryMode] 为 true 时追加"结束对话并评分"指令（不向对话历史注入假消息）
+ * @returns { text, cards, summary } 正文、知识词条与小结（评语 + 七维评分）；若上游出错且没有任何内容，抛出错误。
  */
-export async function streamChat({ baseUrl, apiKey, model, messages, signal, onDelta }) {
+export async function streamChat({ baseUrl, apiKey, model, messages, signal, onDelta, summaryMode = false }) {
   const url = baseUrl.trim().replace(/\/+$/, '') + '/chat/completions';
   const history = messages.slice(-MAX_MESSAGES).map((m) => ({ role: m.role, content: m.content }));
 
@@ -56,7 +104,10 @@ export async function streamChat({ baseUrl, apiKey, model, messages, signal, onD
         temperature: TEMPERATURE,
         top_p: TOP_P,
         max_tokens: MAX_TOKENS,
-        messages: [{ role: 'system', content: SKILL_TEXT }, ...history],
+        messages: [
+          { role: 'system', content: SKILL_TEXT + (summaryMode ? SUMMARY_INSTRUCTION : '') },
+          ...history,
+        ],
       }),
       signal,
     });
@@ -140,5 +191,8 @@ export async function streamChat({ baseUrl, apiKey, model, messages, signal, onD
     }
     throw new Error('API 未返回任何内容。可能是限流、模型不支持流式输出，或模型名有误。请稍后重试，或检查设置里的模型名。');
   }
-  return extractKnowledge(full);
+  // 小结块在最后，先提取；剩余文本再提取词条
+  const { text: afterSummary, summary } = extractSummary(full);
+  const { text, cards } = extractKnowledge(afterSummary);
+  return { text, cards, summary };
 }

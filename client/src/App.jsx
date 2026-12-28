@@ -46,7 +46,7 @@ export default function App() {
     }
   }, [view]);
 
-  // 切换会话时加载其消息（并把该会话的词条卡片附着到对应消息上）；
+  // 切换会话时加载其消息（并把该会话的词条卡片与小结附着到对应消息上）；
   // 若该会话有进行中的回复，把实时气泡合并回来，不丢内容
   useEffect(() => {
     if (!currentId) {
@@ -54,14 +54,25 @@ export default function App() {
       return;
     }
     let live = true;
-    Promise.all([db.getMessages(currentId), db.getKnowledgeBySession(currentId)])
-      .then(([msgs, cards]) => {
+    Promise.all([db.getMessages(currentId), db.getKnowledgeBySession(currentId), db.getSummariesBySession(currentId)])
+      .then(([msgs, cards, summaries]) => {
         if (!live) return;
         const byMsg = {};
         cards.forEach((c) => {
-          (byMsg[c.messageId] = byMsg[c.messageId] || []).push(c);
+          (byMsg[c.messageId] = byMsg[c.messageId] || { cards: [], summary: null }).cards.push(c);
         });
-        msgs = msgs.map((m) => (byMsg[m.id] ? { ...m, cards: byMsg[m.id] } : m));
+        summaries.forEach((sm) => {
+          (byMsg[sm.messageId] = byMsg[sm.messageId] || { cards: [], summary: null }).summary = sm;
+        });
+        msgs = msgs.map((m) => {
+          const attached = byMsg[m.id];
+          if (!attached) return m;
+          return {
+            ...m,
+            ...(attached.cards.length > 0 ? { cards: attached.cards } : {}),
+            ...(attached.summary ? { summary: attached.summary } : {}),
+          };
+        });
         const st = streamsRef.current[currentId];
         let combined = msgs;
         if (st) {
@@ -317,6 +328,92 @@ export default function App() {
     if (st) st.controller.abort();
   }, [currentId]);
 
+  // 结束对话并评分：不带新消息，直接把历史 + 特殊指令发给模型，生成小结卡片
+  const handleSummarize = useCallback(async () => {
+    if (!currentId) return;
+    if (!apiConfigured) {
+      setSettingsOpen(true);
+      return;
+    }
+    if (streamsRef.current[currentId]) return;
+
+    const base = await db.getMessages(currentId);
+    if (base.length < 2) {
+      window.alert('先聊上几句、把你的观点展开，再结束评分吧。');
+      return;
+    }
+    const history = base.slice(-40);
+
+    const asstId = crypto.randomUUID();
+    const asstSeed = { id: asstId, sessionId: currentId, role: 'assistant', content: '', createdAt: Date.now(), streaming: true };
+    setMessages((prev) => [...prev, asstSeed]);
+
+    const controller = new AbortController();
+    const st = { controller, asstId, partial: '', deleted: false };
+    streamsRef.current[currentId] = st;
+    setActiveStreams((prev) => ({ ...prev, [currentId]: true }));
+
+    // 流式过程中隐藏 <summary> 与 <knowledge> 标记及其后的半成品 JSON
+    const stripMarkers = (t) => {
+      const idxs = [t.indexOf('<summary>'), t.indexOf('<knowledge>')].filter((i) => i >= 0);
+      return idxs.length > 0 ? t.slice(0, Math.min(...idxs)) : t;
+    };
+
+    try {
+      const { text, summary } = await streamChat({
+        baseUrl: settings.baseUrl,
+        apiKey: settings.apiKey,
+        model: settings.model,
+        messages: history,
+        summaryMode: true,
+        signal: controller.signal,
+        onDelta: (_delta, fullText) => {
+          const visible = stripMarkers(fullText);
+          st.partial = visible;
+          setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, content: visible } : m)));
+        },
+      });
+      const finalText = text || '（无回复）';
+      const summaryObj = summary
+        ? { id: crypto.randomUUID(), sessionId: currentId, messageId: asstId, createdAt: Date.now(), ...summary }
+        : null;
+      const done = { ...asstSeed, content: finalText, streaming: false, ...(summaryObj ? { summary: summaryObj } : {}) };
+      setMessages((prev) => prev.map((m) => (m.id === asstId ? done : m)));
+      if (!st.deleted) {
+        await db.putMessage({
+          id: asstId,
+          sessionId: currentId,
+          role: 'assistant',
+          content: finalText,
+          createdAt: asstSeed.createdAt,
+        });
+        if (summaryObj) await db.putSummary(summaryObj);
+        await touchSession(currentId);
+      }
+    } catch (err) {
+      const isAbort = err && err.name === 'AbortError';
+      const finalText = st.partial || (isAbort ? '（已停止）' : `⚠️ ${err?.message || '请求失败'}`);
+      const done = { ...asstSeed, content: finalText, streaming: false };
+      setMessages((prev) => prev.map((m) => (m.id === asstId ? done : m)));
+      if (!st.deleted) {
+        await db.putMessage({
+          id: asstId,
+          sessionId: currentId,
+          role: 'assistant',
+          content: finalText,
+          createdAt: asstSeed.createdAt,
+        });
+      }
+    } finally {
+      delete streamsRef.current[currentId];
+      setActiveStreams((prev) => {
+        const next = { ...prev };
+        delete next[currentId];
+        return next;
+      });
+    }
+  }, [currentId, apiConfigured, settings, touchSession]);
+
   return (
     <div className={`app ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
       <Sidebar
@@ -360,6 +457,7 @@ export default function App() {
           onOpenSettings={openSettings}
           onSend={handleSend}
           onStop={handleStop}
+          onSummarize={handleSummarize}
         />
       )}
       {settingsOpen && (
